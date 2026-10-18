@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { buildGreeting, genId, getResponse, nowTime, pick, SIM_VOICE_POOL } from "./chat";
+import { buildGreeting, genId, nowTime, pick, SIM_VOICE_POOL } from "./chat";
+import { resolveClaraReply, SETUP_CONTEXT } from "./claraReply";
+import { createSubmitGate } from "./submitGate";
 
 export default function useConversation({ user, memories, routine, reminders, games, supportNetwork, currentTime }) {
   const [messages, setMessages] = useState(() => buildGreeting(user, currentTime));
@@ -43,8 +45,16 @@ export default function useConversation({ user, memories, routine, reminders, ga
 
   const initialNameRef = useRef("");
   const messagesRef = useRef([]);
-  const busyRef = useRef(false);
   const sessionRef = useRef(0);
+  // Single-flight guard (see submitGate.js): blocks duplicate sends before the
+  // `thinking` state has had a chance to update.
+  const gateRef = useRef(null);
+  if (gateRef.current == null) {
+    gateRef.current = createSubmitGate();
+  }
+  // Tracks whether the full configuration warning was already shown in this
+  // conversation. A ref (not messagesRef) avoids reading lagging React state.
+  const setupShownRef = useRef(false);
 
   useEffect(() => {
     messagesRef.current = messages;
@@ -60,6 +70,7 @@ export default function useConversation({ user, memories, routine, reminders, ga
       setMessages(buildGreeting(user, currentTime));
       aiContextRef.current = "greeting";
       setAiContext("greeting");
+      setupShownRef.current = false;
     }
   }, [user, currentTime]);
 
@@ -83,8 +94,7 @@ export default function useConversation({ user, memories, routine, reminders, ga
   );
 
   const reply = useCallback(async (text) => {
-    if (thinkingRef.current || busyRef.current) return;
-    busyRef.current = true;
+    if (thinkingRef.current || !gateRef.current.tryEnter()) return;
     setThinking(true);
 
     // Requests started before a chat reset must not write into the new conversation
@@ -97,7 +107,7 @@ export default function useConversation({ user, memories, routine, reminders, ga
     try {
       aiService = await import("./aiService");
     } catch (importError) {
-      busyRef.current = false;
+      gateRef.current.release();
       if (session === sessionRef.current) {
         setThinking(false);
         setVoiceState("idle");
@@ -120,161 +130,81 @@ export default function useConversation({ user, memories, routine, reminders, ga
     }
     const { getAIResponse, isConfigured, getSetupMessage } = aiService;
 
-    // Check if OpenAI is configured
-    const useOpenAI = isConfigured();
+    try {
+      const conversationHistory = messagesRef.current.map((msg) => ({
+        role: msg.role,
+        text: msg.text,
+        context: msg.context,
+      }));
 
-    if (useOpenAI) {
-      // Use real OpenAI API
-      try {
-        const conversationHistory = messagesRef.current.map(msg => ({
-          role: msg.role,
-          text: msg.text,
-          context: msg.context
-        }));
+      const data = { ...dataRef.current, aiContext: aiContextRef.current };
+      // getAIResponse is the single source of truth for the API-key check. It
+      // returns API_KEY_MISSING (without a network call) when no key exists and
+      // a structured success/error result otherwise. Routing every send through
+      // it is what prevents the old "warning AND a fabricated answer" double
+      // message, which came from a separate no-key fallback branch in this hook.
+      const response = await getAIResponse(text, data, conversationHistory);
 
-        const data = { ...dataRef.current, aiContext: aiContextRef.current };
-        const response = await getAIResponse(text, data, conversationHistory);
+      if (session !== sessionRef.current) return;
 
-        if (session !== sessionRef.current) return;
+      const decision = resolveClaraReply({
+        configured: isConfigured(),
+        response,
+        setupShown: setupShownRef.current,
+        setupText: getSetupMessage(),
+        missingKeyText: response.text,
+      });
 
-        const id = genId("a");
+      if (decision.kind === "setup") setupShownRef.current = true;
 
-        if (response.success) {
-          setMessages((prev) => [
-            ...prev,
-            {
-              id,
-              role: "ai",
-              text: response.text,
-              time: nowTime(),
-              actions: [],
-              chips: [],
-              context: aiContextRef.current,
-              stream: true,
-            },
-          ]);
-          setStreamingId(id);
-        } else {
-          // If API key is missing, show setup message
-          if (response.error === "API_KEY_MISSING") {
-            const isFirstInteraction = !messagesRef.current.some((message) => message.context === "setup");
-            const setupMessage = isFirstInteraction ? getSetupMessage() : response.text;
-
-            setMessages((prev) => {
-              const newMessages = [...prev];
-              if (isFirstInteraction) {
-                newMessages.push({
-                  id: genId("a"),
-                  role: "ai",
-                  text: setupMessage,
-                  time: nowTime(),
-                  actions: [],
-                  chips: [],
-                  context: "setup",
-                  stream: false,
-                });
-              }
-              return newMessages;
-            });
-          } else {
-            // Show error message from API
-            setMessages((prev) => [
-              ...prev,
-              {
-                id,
-                role: "ai",
-                text: response.text,
-                time: nowTime(),
-                actions: [],
-                chips: [],
-                context: aiContextRef.current,
-                stream: false,
-              },
-            ]);
-          }
-        }
-      } catch (error) {
-        if (session !== sessionRef.current) return;
-        // Fallback to error message on unexpected errors (never fabricate a reply)
-        console.error("Clara reply failed:", error?.message || error);
-        const id = genId("a");
-        setMessages((prev) => [
-          ...prev,
-          {
-            id,
-            role: "ai",
-            text: "Something went wrong. Please try again.",
-            time: nowTime(),
-            actions: [],
-            chips: [],
-            context: aiContextRef.current,
-            stream: false,
-          },
-        ]);
-      } finally {
-        busyRef.current = false;
-        if (session === sessionRef.current) {
-          setThinking(false);
-          setVoiceState("idle");
-        }
-      }
-    } else {
-      // Use dummy response system when API is not configured
-      const delay = 850 + Math.random() * 650;
-      // Stored in simTimerRef so resetChat/unmount cancels a pending reply
-      simTimerRef.current = window.setTimeout(() => {
-        busyRef.current = false;
-        if (session !== sessionRef.current) return;
-
-        const data = { ...dataRef.current, aiContext: aiContextRef.current };
-        const res = getResponse(text, data);
-        const id = genId("a");
-        
-        // Add setup message once per conversation when API key is missing
-        const isFirstInteraction = !messagesRef.current.some((message) => message.context === "setup");
-        const setupMessage = isFirstInteraction ? getSetupMessage() : null;
-
-        setMessages((prev) => {
-          const newMessages = [...prev];
-          if (setupMessage) {
-            newMessages.push({
-              id: genId("a"),
-              role: "ai",
-              text: setupMessage,
-              time: nowTime(),
-              actions: [],
-              chips: [],
-              context: "setup",
-              stream: false,
-            });
-          }
-          newMessages.push({
-            id,
-            role: "ai",
-            text: res.text,
-            time: nowTime(),
-            actions: res.actions || [],
-            chips: res.chips || [],
-            context: res.context,
-            stream: true,
-          });
-          return newMessages;
-        });
-        
-        aiContextRef.current = res.context;
-        setAiContext(res.context);
-        setStreamingId(id);
+      const id = genId("a");
+      setMessages((prev) => [
+        ...prev,
+        {
+          id,
+          role: "ai",
+          text: decision.text,
+          time: nowTime(),
+          actions: [],
+          chips: [],
+          context: decision.kind === "setup" ? SETUP_CONTEXT : aiContextRef.current,
+          stream: decision.stream,
+        },
+      ]);
+      if (decision.stream) setStreamingId(id);
+    } catch (error) {
+      if (session !== sessionRef.current) return;
+      // Never fabricate a reply on an unexpected error.
+      console.error("Clara reply failed:", error?.message || error);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: genId("a"),
+          role: "ai",
+          text: "Something went wrong. Please try again.",
+          time: nowTime(),
+          actions: [],
+          chips: [],
+          context: aiContextRef.current,
+          stream: false,
+        },
+      ]);
+    } finally {
+      // Always release the busy/loading state, whatever the outcome.
+      gateRef.current.release();
+      if (session === sessionRef.current) {
         setThinking(false);
         setVoiceState("idle");
-      }, delay);
+      }
     }
   }, []);
 
   const submit = useCallback(
     (content) => {
-      // busyRef is flipped synchronously, so a rapid double-click/Enter cannot
-      // append the same user message twice while `thinking` state is still stale
-      if (thinkingRef.current || busyRef.current) return;
+      // The gate is entered synchronously by reply(), so a rapid double-click
+      // or Enter press cannot append the same user message twice while the
+      // `thinking` state is still stale.
+      if (thinkingRef.current || gateRef.current.isBusy()) return;
       const value = (content === undefined ? inputRef.current : content).trim();
       if (!value) return;
       setInput("");
@@ -380,7 +310,8 @@ export default function useConversation({ user, memories, routine, reminders, ga
 
   const resetChat = useCallback(() => {
     sessionRef.current += 1;
-    busyRef.current = false;
+    gateRef.current.release();
+    setupShownRef.current = false;
     setMessages(buildGreeting(user, currentTime));
     setAiContext("greeting");
     aiContextRef.current = "greeting";

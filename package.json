@@ -8,7 +8,9 @@
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test:ai": "node scripts/test-aiService.mjs"
+    "test:ai": "node scripts/test-aiService.mjs",
+    "test:chat": "node scripts/test-claraReply.mjs",
+    "test": "node scripts/test-aiService.mjs && node scripts/test-claraReply.mjs"
   },
   "dependencies": {
     "@clerk/react": "^6.15.2",
