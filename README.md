@@ -287,8 +287,8 @@ opaque `.navbar-surface` layer so nothing bleeds through while scrolling.
 | `ClickSpark` | Cursor spark effect on click |
 | `ScrollProgress` | 3px segmented scroll rail under the navbar |
 | `ThemeToggle`, `ThemePullCord` | Theme controls |
-| `AuthShell`, `AuthField` | Auth page scaffolding |
-| `AnnouncementsBanner`, `PixelBuddy`, `LampIcon`, `RotatingText` | Supporting UI |
+| `AuthShell` | Auth page scaffolding |
+| `AnnouncementsBanner`, `LampIcon`, `RotatingText` | Supporting UI |
 
 ### Motion & Effects
 
@@ -342,9 +342,9 @@ in `localStorage` (`mindfullmemories-language`):
 
 A complete skeleton system lives in `src/components/Skeleton/`:
 
-- **Primitives:** `Skeleton`, `SkeletonText`, `SkeletonAvatar`, `SkeletonButton`,
-  `SkeletonCard`, `SkeletonImage`, `SkeletonBadge`, `SkeletonSectionTitle`.
-- **Orchestration:** `PageLoader`, `SectionLoader`, `RouteSkeleton`, `BootShell`,
+- **Primitives:** `Skeleton`, `SkeletonText`, `SkeletonButton`,
+  `SkeletonCard`, `SkeletonBadge`, `SkeletonSectionTitle`.
+- **Orchestration:** `PageLoader`, `RouteSkeleton`, `BootShell`,
   `ErrorState`, `SkeletonErrorBoundary`, `DefaultPageSkeleton`, `SkeletonRegistry`.
 - **Layout shells:** `SkeletonNavbar`, `SkeletonFooter`, `SkeletonHero`, `SkeletonPageHeader`.
 - **Per-page skeletons:** one for each major route (Home, About, Features, Games,

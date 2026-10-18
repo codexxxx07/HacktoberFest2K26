@@ -9,7 +9,6 @@ import SkeletonDashboard from './SkeletonDashboard';
 import SkeletonProgress from './SkeletonProgress';
 import SkeletonSupport from './SkeletonSupport';
 import SkeletonSettings from './SkeletonSettings';
-import SkeletonComingSoon from './SkeletonComingSoon';
 import SkeletonReminders from './SkeletonReminders';
 import SkeletonAuth from './SkeletonAuth';
 import DefaultPageSkeleton from './DefaultPageSkeleton';
@@ -37,8 +36,9 @@ const prefixRoutes = ['/games'];
 export function resolveSkeletonForPath(pathname) {
   const direct = registry[pathname];
   if (direct) return direct;
+  // /games/:gameId — closest available layout while the chunk loads
   if (prefixRoutes.some((prefix) => pathname.startsWith(`${prefix}/`))) {
-    return SkeletonComingSoon;
+    return SkeletonGames;
   }
   return DefaultPageSkeleton;
 }

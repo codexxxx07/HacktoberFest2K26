@@ -3,12 +3,12 @@ export const ROLES = Object.freeze({
   CAREGIVER: "caregiver",
 });
 
-export const ROLE_HOMES = Object.freeze({
+const ROLE_HOMES = Object.freeze({
   [ROLES.ELDER]: "/dashboard",
   [ROLES.CAREGIVER]: "/caregiver/dashboard",
 });
 
-export const isRole = (value) => value === ROLES.ELDER || value === ROLES.CAREGIVER;
+const isRole = (value) => value === ROLES.ELDER || value === ROLES.CAREGIVER;
 
 /**
  * Returns the canonical role for a Clerk user, or null when the account has

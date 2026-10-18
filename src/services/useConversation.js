@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { buildGreeting, genId, getResponse, nowTime, pick, SIM_VOICE_POOL } from "./chat";
-import { getAIResponse, isConfigured, getSetupMessage } from "./aiService";
 
 export default function useConversation({ user, memories, routine, reminders, games, supportNetwork, currentTime }) {
   const [messages, setMessages] = useState(() => buildGreeting(user, currentTime));
@@ -90,6 +89,36 @@ export default function useConversation({ user, memories, routine, reminders, ga
 
     // Requests started before a chat reset must not write into the new conversation
     const session = sessionRef.current;
+
+    // aiService (and the OpenAI SDK with it) is imported lazily so the SDK is
+    // only downloaded when a chat message is actually sent. If the chunk fails
+    // to load we must release the busy state or the chat would be stuck.
+    let aiService;
+    try {
+      aiService = await import("./aiService");
+    } catch (importError) {
+      busyRef.current = false;
+      if (session === sessionRef.current) {
+        setThinking(false);
+        setVoiceState("idle");
+        console.error("Clara service failed to load:", importError?.message || importError);
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: genId("a"),
+            role: "ai",
+            text: "Something went wrong. Please try again.",
+            time: nowTime(),
+            actions: [],
+            chips: [],
+            context: aiContextRef.current,
+            stream: false,
+          },
+        ]);
+      }
+      return;
+    }
+    const { getAIResponse, isConfigured, getSetupMessage } = aiService;
 
     // Check if OpenAI is configured
     const useOpenAI = isConfigured();
@@ -243,7 +272,9 @@ export default function useConversation({ user, memories, routine, reminders, ga
 
   const submit = useCallback(
     (content) => {
-      if (thinkingRef.current) return;
+      // busyRef is flipped synchronously, so a rapid double-click/Enter cannot
+      // append the same user message twice while `thinking` state is still stale
+      if (thinkingRef.current || busyRef.current) return;
       const value = (content === undefined ? inputRef.current : content).trim();
       if (!value) return;
       setInput("");
@@ -378,7 +409,6 @@ export default function useConversation({ user, memories, routine, reminders, ga
 
   const handleChip = useCallback((chip) => submit(chip.label), [submit]);
 
-  const buddyState = voiceState === "listening" ? "listening" : thinking ? "thinking" : "idle";
   const statusText =
     voiceState === "listening"
       ? "chat.statusListening"
@@ -397,7 +427,6 @@ export default function useConversation({ user, memories, routine, reminders, ga
     voiceState,
     voiceTranscript,
     aiContext,
-    buddyState,
     statusText,
     endRef,
     submit,

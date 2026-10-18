@@ -11,10 +11,11 @@ const CATEGORY_MIX = [
   { labelKey: "progress.catOther", pct: 5, color: "bg-gray-300", dot: "bg-gray-300" },
 ];
 
+// Must reference real ids from src/games/games.js or the list shows "Unknown Activity"
 const FAVORITE_PLAYS = [
-  { id: "picture-recall", plays: 18, accuracy: 91 },
-  { id: "memory-cards", plays: 12, accuracy: 88 },
-  { id: "word-association", plays: 10, accuracy: 84 },
+  { id: "memory-card-game", plays: 18, accuracy: 91 },
+  { id: "simon-says", plays: 12, accuracy: 88 },
+  { id: "spot-the-difference", plays: 10, accuracy: 84 },
 ];
 
 const ACHIEVEMENTS = [
@@ -51,7 +52,7 @@ export default function Progress() {
           id: favorite.id,
           name: game?.name ?? t("progress.unknownActivity"),
           category: game?.category ?? t("progress.general"),
-          icon: game?.icon ?? "🎮",
+          icon: game?.image ?? "🎮",
           ...favorite,
         };
       }),

@@ -37,10 +37,12 @@ process.on("exit", cleanup);
 
 writeFileSync(noKeyFile, raw
   .replace(/import\.meta\.env\.VITE_OPENAI_API_KEY/g, "globalThis.__ENV_NOKEY__.key")
-  .replace(/import\.meta\.env\.VITE_OPENAI_MODEL/g, "globalThis.__ENV_NOKEY__.model"));
+  .replace(/import\.meta\.env\.VITE_OPENAI_MODEL/g, "globalThis.__ENV_NOKEY__.model")
+  .replace(/import\.meta\.env\.DEV/g, "false"));
 writeFileSync(keyedFile, raw
   .replace(/import\.meta\.env\.VITE_OPENAI_API_KEY/g, "globalThis.__ENV_KEYED__.key")
-  .replace(/import\.meta\.env\.VITE_OPENAI_MODEL/g, "globalThis.__ENV_KEYED__.model"));
+  .replace(/import\.meta\.env\.VITE_OPENAI_MODEL/g, "globalThis.__ENV_KEYED__.model")
+  .replace(/import\.meta\.env\.DEV/g, "false"));
 
 let results = 0;
 let failures = 0;
@@ -159,10 +161,30 @@ try {
   const quota = await svc.getAIResponse("hi", {});
   check("OUT_OF_CREDITS on quota 429", quota.success === false && quota.error === "OUT_OF_CREDITS", JSON.stringify(quota));
 
+  // 6b. Live billing error shape (observed 2026-10-18): 429 with
+  // code "credit_balance_exhausted" and a message that never says "quota".
+  // These MUST NOT be reported to the user as a rate limit.
+  nextHandler = () => jsonResponse(429, {
+    error: {
+      message: "You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+      type: "insufficient_quota",
+      param: null,
+      code: "credit_balance_exhausted",
+    },
+  });
+  const credit = await svc.getAIResponse("hi", {});
+  check("OUT_OF_CREDITS on credit_balance_exhausted 429", credit.success === false && credit.error === "OUT_OF_CREDITS", JSON.stringify(credit));
+  check("OUT_OF_CREDITS is not marked retryable", credit.retryable === false, JSON.stringify(credit.retryable));
+
+  nextHandler = () => jsonResponse(429, { error: { message: "Something else entirely.", type: "insufficient_quota", code: null } });
+  const quotaByType = await svc.getAIResponse("hi", {});
+  check("OUT_OF_CREDITS detected from error.type alone", quotaByType.error === "OUT_OF_CREDITS", JSON.stringify(quotaByType));
+
   // 7. Rate limit (429 without quota code)
   nextHandler = () => jsonResponse(429, { error: { message: "Rate limit reached", type: "requests", code: "rate_limit_exceeded" } });
   const rate = await svc.getAIResponse("hi", {});
   check("RATE_LIMIT on plain 429", rate.success === false && rate.error === "RATE_LIMIT", JSON.stringify(rate));
+  check("RATE_LIMIT is marked retryable", rate.retryable === true, JSON.stringify(rate.retryable));
 
   // 8. Service error (500)
   nextHandler = () => jsonResponse(500, { error: { message: "The server had an error", type: "server_error" } });
@@ -189,6 +211,16 @@ try {
   const netErr = await svc.getAIResponse("hi", {});
   check("NETWORK_ERROR on fetch failure", netErr.success === false && netErr.error === "NETWORK_ERROR", JSON.stringify(netErr));
 
+  // 11b. SDK timeout error (client timeout of 45s)
+  nextHandler = () => {
+    const err = new Error("Request timed out.");
+    err.name = "APIConnectionTimeoutError";
+    err.constructor = { name: "APIConnectionTimeoutError" };
+    throw err;
+  };
+  const timeoutErr = await svc.getAIResponse("hi", {});
+  check("NETWORK_ERROR on SDK timeout", timeoutErr.success === false && timeoutErr.error === "NETWORK_ERROR", JSON.stringify(timeoutErr));
+
   // 12. Malformed/partial app data must not crash the request builder
   nextHandler = () => jsonResponse(200, okBody);
   const partial = await svc.getAIResponse("hi", { memories: undefined, routine: null, games: [null], reminders: "nope" });
@@ -196,6 +228,10 @@ try {
 
   // 13. Setup message is available
   check("setup message mentions env var", svc.getSetupMessage().includes("VITE_OPENAI_API_KEY"));
+
+  // 14. Request-management configuration is present in the service source
+  check("SDK auto-retries disabled (maxRetries: 0)", /maxRetries:\s*0/.test(raw));
+  check("SDK request timeout configured (45s)", /timeout:\s*45000/.test(raw));
 } finally {
   cleanup();
 }

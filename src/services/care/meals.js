@@ -5,7 +5,7 @@
 // a 60-minute grace window after the scheduled time before an un-completed
 // meal shows as "missed".
 
-export const MEAL_ITEM_IDS = ["routine-breakfast", "routine-lunch", "routine-dinner"];
+const MEAL_ITEM_IDS = ["routine-breakfast", "routine-lunch", "routine-dinner"];
 
 export function getMeals(routine) {
   return MEAL_ITEM_IDS.map((id) => routine.find((item) => item.id === id)).filter(Boolean);

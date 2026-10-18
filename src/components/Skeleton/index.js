@@ -1,16 +1,13 @@
 // Primitives
 export { default as Skeleton } from './Skeleton';
 export { default as SkeletonText } from './SkeletonText';
-export { default as SkeletonAvatar } from './SkeletonAvatar';
 export { default as SkeletonButton } from './SkeletonButton';
 export { default as SkeletonCard } from './SkeletonCard';
-export { default as SkeletonImage } from './SkeletonImage';
 export { default as SkeletonSectionTitle } from './SkeletonSectionTitle';
 export { default as SkeletonBadge } from './SkeletonBadge';
 
 // Loading / error orchestration
 export { default as PageLoader } from './PageLoader';
-export { default as SectionLoader } from './SectionLoader';
 export { default as ErrorState } from './ErrorState';
 export { default as SkeletonErrorBoundary } from './SkeletonErrorBoundary';
 export { default as RouteSkeleton } from './RouteSkeleton';
@@ -37,6 +34,5 @@ export { default as SkeletonDashboard } from './SkeletonDashboard';
 export { default as SkeletonProgress } from './SkeletonProgress';
 export { default as SkeletonSupport } from './SkeletonSupport';
 export { default as SkeletonSettings } from './SkeletonSettings';
-export { default as SkeletonComingSoon } from './SkeletonComingSoon';
 export { default as SkeletonReminders } from './SkeletonReminders';
 export { default as SkeletonAuth } from './SkeletonAuth';

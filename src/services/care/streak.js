@@ -7,13 +7,3 @@ export function getStreakData(progressData = {}) {
     weeklyData: progressData.weeklyData ?? [],
   };
 }
-
-export function getWeeklyGames(weeklyData = []) {
-  return weeklyData.reduce((sum, day) => sum + (day.games || 0), 0);
-}
-
-export function getStreakEngagement(weeklyData = []) {
-  if (!weeklyData.length) return { activeDays: 0, totalDays: 0 };
-  const activeDays = weeklyData.filter((day) => (day.games || 0) > 0).length;
-  return { activeDays, totalDays: weeklyData.length };
-}

@@ -14,12 +14,3 @@ export function getActivitySummary(progressData = {}) {
 export function getRecentActivity(activityLog = [], limit = 6) {
   return activityLog.slice(0, limit);
 }
-
-export function getActivityTotals(activityLog = []) {
-  const typeCounts = activityLog.reduce((acc, activity) => {
-    const type = activity.type || "other";
-    acc[type] = (acc[type] || 0) + 1;
-    return acc;
-  }, {});
-  return { typeCounts, total: activityLog.length };
-}

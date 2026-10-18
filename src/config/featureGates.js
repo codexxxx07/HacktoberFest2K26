@@ -1,4 +1,4 @@
-export const featureGates = {
+const featureGates = {
   memory: {
     to: "/memory",
     icon: "💾",

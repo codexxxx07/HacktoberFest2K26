@@ -91,12 +91,13 @@ function buildContextData(data = {}) {
   // Limit reminders to pending important ones
   const pendingReminders = reminders.filter((r) => r && r.important && !r.completed).slice(0, 5);
 
-  // Limit games to first 3
+  // Limit games to first 3. Accepts both the normalized app shape (name/href)
+  // and the raw GAMES shape (title/id) so a partial object can't inject blanks.
   const availableGames = games.slice(0, 3).map((g) => ({
-    name: g?.name,
-    href: g?.href,
+    name: g?.name || g?.title || "Untitled game",
+    href: g?.href || (g?.id ? `/games/${g.id}` : undefined),
     duration: g?.duration,
-    skillTarget: g?.skillTarget,
+    skillTarget: g?.skillTarget || g?.category,
   }));
 
   let formattedTime;
@@ -173,13 +174,22 @@ export async function getAIResponse(userMessage, appData, conversationHistory = 
       { role: "user", content: userMessage }
     ];
 
-    // Initialize OpenAI client
+    // Initialize OpenAI client.
+    // maxRetries: 0 — the SDK otherwise retries 429s and connection errors twice
+    // on its own, which amplifies rate limits and turns one user action into
+    // three requests. Retries here are the user's decision (chat "Try again").
+    // timeout: keeps the "Thinking" indicator from hanging for the SDK's default
+    // of 10 minutes on a stalled connection.
     const openai = new OpenAI({
       apiKey: apiKey,
-      dangerouslyAllowBrowser: true // Required for frontend-only implementation
+      dangerouslyAllowBrowser: true, // Required for frontend-only implementation
+      maxRetries: 0,
+      timeout: 45000,
     });
 
-    console.log("[Clara Debug] Calling OpenAI API with model:", MODEL);
+    if (import.meta.env.DEV) {
+      console.log("[Clara Debug] Calling OpenAI API with model:", MODEL);
+    }
 
     // Call OpenAI API using the correct chat completions endpoint
     const response = await openai.chat.completions.create({
@@ -189,7 +199,9 @@ export async function getAIResponse(userMessage, appData, conversationHistory = 
       temperature: 0.7,
     });
 
-    console.log("[Clara Debug] OpenAI response received");
+    if (import.meta.env.DEV) {
+      console.log("[Clara Debug] OpenAI response received");
+    }
 
     // Extract response text from the correct response structure
     const replyText = response?.choices?.[0]?.message?.content?.trim() || '';
@@ -254,16 +266,29 @@ function describeApiError(error) {
   }
 
   if (status === 429) {
-    if (errorCode === "insufficient_quota" || message?.includes("quota")) {
+    // A 429 can mean either a transient rate limit OR an exhausted account
+    // balance. OpenAI reports the balance case with type "insufficient_quota"
+    // and varying codes (insufficient_quota, credit_balance_exhausted) and
+    // messages ("You have no credits remaining...", "You exceeded your current
+    // quota..."). Check all three so the user is told to add credits instead
+    // of being shown a misleading "too many requests" message.
+    const isQuotaError =
+      errorType === "insufficient_quota" ||
+      errorCode === "insufficient_quota" ||
+      errorCode === "credit_balance_exhausted" ||
+      /insufficient[_ ]quota|no credits remaining|exceeded your current quota|credit balance|add credits/i.test(message);
+    if (isQuotaError) {
       return {
         success: false,
         error: "OUT_OF_CREDITS",
-        text: "Clara's OpenAI account has no remaining credits. Please add credits to your OpenAI account."
+        retryable: false,
+        text: "Clara's OpenAI account has no credits remaining, so replies are paused. Please add credits at platform.openai.com/settings/organization/billing, then try again."
       };
     }
     return {
       success: false,
       error: "RATE_LIMIT",
+      retryable: true,
       text: "Clara is receiving too many requests. Please wait a moment and try again."
     };
   }
@@ -280,16 +305,26 @@ function describeApiError(error) {
     return {
       success: false,
       error: "SERVICE_ERROR",
+      retryable: true,
       text: "OpenAI's service is temporarily unavailable. Please try again later."
     };
   }
 
-  // Handle network/connection errors
-  if (errorName === "APIConnectionError" || error?.constructor?.name === "APIConnectionError" || (errorName === "TypeError" && /fetch|network|load failed/i.test(message))) {
+  // Handle network/connection errors (includes APIConnectionTimeoutError,
+  // which the SDK raises when the request exceeds the client timeout)
+  const connName = errorName === "APIConnectionError" || errorName === "APIConnectionTimeoutError"
+    ? errorName
+    : /^APIConnection(Timeout)?Error$/.test(error?.constructor?.name || "")
+      ? error.constructor.name
+      : null;
+  if (connName || (errorName === "TypeError" && /fetch|network|load failed/i.test(message))) {
     return {
       success: false,
       error: "NETWORK_ERROR",
-      text: "Could not connect to OpenAI. Please check your internet connection and try again."
+      retryable: true,
+      text: connName === "APIConnectionTimeoutError"
+        ? "Clara took too long to reply. Please try again."
+        : "Could not connect to OpenAI. Please check your internet connection and try again."
     };
   }
 

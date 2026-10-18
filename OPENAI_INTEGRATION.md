@@ -6,7 +6,7 @@ Clara, the Pixel Players memory companion, now integrates with the OpenAI API to
 
 ## Implementation Status
 
-Last verified: 2026-10-09 (`npm run lint`, `npm run build`, `npm run test:ai` all pass).
+Last verified: 2026-10-18 (`npm run lint`, `npm run build`, `npm run test:ai` all pass).
 
 | Requirement | Status | Notes |
 | --- | --- | --- |
@@ -17,8 +17,19 @@ Last verified: 2026-10-09 (`npm run lint`, `npm run build`, `npm run test:ai` al
 | Loading states (thinking / voice processing) until a reply arrives | ✅ Done | |
 | API errors, empty input, empty response handling | ✅ Done | See Error Handling below |
 | Voice input routed through the same service, TTS "Listen" button | ✅ Preserved | |
-| Live end-to-end call with a real API key | ⏳ **Not verified** | No `VITE_OPENAI_API_KEY` exists in this environment. Add one to `.env.local` and follow *Testing → With API Key*. |
+| Live end-to-end call with a real API key | ⛔ **Blocked (external)** | A live request was made on 2026-10-18 and reached OpenAI, but the account returned HTTP 429 `credit_balance_exhausted` ("You have no credits remaining"). The integration code is correct; **add credits at platform.openai.com/settings/organization/billing** to complete this check. |
 | Browser UI walkthrough (voice input, TTS, `/assistant` route) | ⏳ **Not verified** | No browser automation was available; verify manually per *Testing* below. |
+
+### Fixes applied in this pass (2026-10-18)
+
+1. **Fixed quota vs. rate-limit misclassification** — the old handler only matched `errorCode === "insufficient_quota"` *and* a message containing "quota". The live error used `type: "insufficient_quota"`, `code: "credit_balance_exhausted"`, and a message without the word "quota", so users saw a misleading "too many requests" message. Classification now checks `type`, `code`, and a message pattern, and `OUT_OF_CREDITS` is marked non-retryable.
+2. **Request management** — OpenAI client now uses `maxRetries: 0` (the SDK otherwise retries 429s/connection errors twice on its own, amplifying rate limits) and `timeout: 45000` (the SDK default of 10 minutes would hang the "Thinking" indicator).
+3. **OpenAI SDK code-split** — `useConversation.js` imports `aiService.js` lazily on first send, so the ~365 kB `openai` SDK no longer sits in the main app chunk; the main `App` chunk dropped from ~447 kB to ~88 kB.
+4. **Double-submit guard** — `submit()` ignores presses while `thinking`/`busy` are active, preventing duplicate user messages from Enter-key/bounce clicks.
+5. **Typewriter restart fix** — `useTypewriter` in `ClaraChat.jsx` memoises the words array; a new array per render was restarting the interval on every tick.
+6. **Partial data tolerance** — `buildContextData` falls back to raw game fields (`title`, `category`, `id`) so a partial/normalised games array can never inject blank names or throw.
+7. **Dev-only debug logs** — `[Clara Debug]` request/response logs now only run under `import.meta.env.DEV`; no-key/known-error logs still work in production without exposing secrets.
+8. **Test suite expanded** — added cases for the live billing error shape, `error.type`-only detection, retryable flags, SDK timeout classification, and static checks that `maxRetries: 0`/`timeout: 45000` remain configured.
 
 ### Fixes applied in this pass (2026-10-09)
 
@@ -159,19 +170,21 @@ The integration handles various error scenarios. Each one is shown to the user a
 
 - **API_KEY_MISSING**: Displays setup message instructing user to add API key
 - **INVALID_KEY**: API key is invalid or revoked (401/403)
-- **RATE_LIMIT**: Too many requests, user should wait and retry (429)
-- **OUT_OF_CREDITS**: OpenAI account has no remaining credit (429 `insufficient_quota`)
+- **RATE_LIMIT**: Too many requests, user should wait and retry (429 that is *not* a balance issue; `retryable: true`)
+- **OUT_OF_CREDITS**: OpenAI account has no remaining credit — HTTP 429 with `type: "insufficient_quota"` or `code: "credit_balance_exhausted"` / `insufficient_quota`, or a message like "You have no credits remaining" (`retryable: false`; retrying will not help until billing is topped up)
 - **MODEL_NOT_FOUND**: Configured `VITE_OPENAI_MODEL` is unavailable for the account (404)
 - **INVALID_REQUEST**: The request was rejected (400/422)
-- **SERVICE_ERROR**: OpenAI service unavailable (500/502/503/504)
-- **NETWORK_ERROR**: Cannot connect to OpenAI API (offline, CORS, timeout, aborted)
+- **SERVICE_ERROR**: OpenAI service unavailable (500/502/503/504; `retryable: true`)
+- **NETWORK_ERROR**: Cannot connect to OpenAI API (offline, CORS, timeout, aborted; `retryable: true` — includes the SDK's `APIConnectionTimeoutError` when the 45s client timeout elapses)
 - **EMPTY_MESSAGE**: User submitted empty input
 - **EMPTY_RESPONSE**: API returned no text
 - **UNKNOWN_ERROR**: Anything else; logged to the browser console (never the API key)
 
+The `retryable` flag is returned alongside the structured result so the UI can decide whether a "Try again" hint makes sense. `OUT_OF_CREDITS` is never auto-retried by the SDK either (`maxRetries: 0`).
+
 ### Development Diagnostics
 
-For debugging, the service logs detailed error information to the browser console (without exposing secrets):
+`[Clara Debug]` request/response logs (model name, "response received") run only when `import.meta.env.DEV` is true, so they never appear in production builds. On an actual API error, the service logs the following to the browser console (without exposing secrets) in all environments:
 
 - HTTP status code
 - OpenAI API error code and type
@@ -199,7 +212,7 @@ The existing voice input and text-to-speech features are preserved:
 npm run test:ai
 ```
 
-Runs `scripts/test-aiService.mjs`, which stubs `import.meta.env` and mocks `fetch`, so it makes **no network calls and needs no key**. It verifies: missing-key detection, empty-input handling, the exact request payload (`/v1/responses`, model, `max_output_tokens`, temperature, system message, history filtering and 10-message cap), response parsing, and every error mapping (401, 400, 404, 429/quota, 500, network failure). Result at time of writing: **26/26 checks passed**.
+Runs `scripts/test-aiService.mjs`, which stubs `import.meta.env` and mocks `fetch`, so it makes **no network calls and needs no key**. It verifies: missing-key detection, empty-input handling, the exact request payload (`/v1/chat/completions`, model, `max_tokens`, temperature, system message, history filtering and 10-message cap), response parsing, every error mapping (401, 400, 404, 429/quota, 429/rate-limit, 500, network failure, SDK timeout), and static checks that `maxRetries: 0` and `timeout: 45000` stay configured. Result at time of writing: **33/33 checks passed**.
 
 ### Lint and build
 
@@ -228,7 +241,7 @@ Both pass. The build completes with no errors related to the OpenAI integration 
 5. Clara will respond with real AI-generated responses
 6. Try follow-up questions to test conversation context
 
-> **Status:** steps under *With API Key* and the browser/voice walkthrough have **not** been run in this environment — no `VITE_OPENAI_API_KEY` was available. Everything that could be checked offline (service logic, request payload, error mapping, lint, production build, Vite module transform) has been checked and passes.
+> **Status:** a live request *was* attempted on 2026-10-18 and failed with HTTP 429 `credit_balance_exhausted` — the OpenAI account has no credits (external blocker: top up billing). The browser/voice walkthrough still needs a manual pass once credits are available. Everything that could be checked offline (service logic, request payload, error mapping, lint, production build, Vite module transform) has been checked and passes.
 
 ## Model Configuration
 
@@ -238,7 +251,7 @@ The default model is `gpt-4o-mini`. You can override this by setting:
 VITE_OPENAI_MODEL=gpt-4o  # or another supported model
 ```
 
-**Note:** Ensure the model you choose is available in your OpenAI account and supports the API pattern used (Responses API). `gpt-4o-mini` is a Responses API–supported model and is what the automated checks assert as the default; if the model is unavailable for your account the API returns 404 and Clara reports `MODEL_NOT_FOUND` instead of failing silently.
+**Note:** Ensure the model you choose is available in your OpenAI account and supports the Chat Completions API (`chat.completions.create`) used by the service. `gpt-4o-mini` is the default the automated checks assert; if the model is unavailable for your account the API returns 404 and Clara reports `MODEL_NOT_FOUND` instead of failing silently.
 
 ## Dependencies
 

@@ -96,10 +96,11 @@ export default function Dashboard() {
   const currentActivity = activeIndex >= 0 ? routine[activeIndex] : null;
   const nextActivity = activeIndex >= 0 ? routine[activeIndex + 1] : routine[0];
 
-  const recommendedIds = ["picture-recall", "word-association"];
+  // Must reference real ids from src/games/games.js or the section renders empty
+  const recommendedIds = ["spot-the-difference", "who-is-that"];
   const recommendedReasons = {
-    "picture-recall": "dashboard.reasonPicture",
-    "word-association": "dashboard.reasonWord",
+    "spot-the-difference": "dashboard.reasonPicture",
+    "who-is-that": "dashboard.reasonWord",
   };
   const recommendedGames = recommendedIds
     .map((id) => games.find((game) => game.id === id))
@@ -228,7 +229,7 @@ export default function Dashboard() {
               <PixelCard key={game.id} hover pixel className="p-6 flex flex-col">
                 <div className="flex items-start gap-4 mb-4">
                   <span className="text-4xl shrink-0 animate-gentle-bounce" aria-hidden="true">
-                    {game.icon}
+                    {game.image}
                   </span>
                   <div className="min-w-0 flex-1">
                     <h3 className="card-title mb-2 leading-relaxed">

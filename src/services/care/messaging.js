@@ -14,11 +14,6 @@ export function unreadCount(announcements = []) {
   return announcements.filter((a) => !a.read).length;
 }
 
-export function markAnnouncementRead(announcement) {
-  if (!announcement) return null;
-  return { ...announcement, read: true };
-}
-
 /**
  * Adapter that writes a new announcement through the shared AppContext action.
  * `send` is deliberately a function of an adapter so the page never mutates

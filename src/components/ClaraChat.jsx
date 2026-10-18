@@ -1,12 +1,14 @@
 /* eslint-disable react-refresh/only-export-components */
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import ClaraAvatar from "./ClaraAvatar";
 import { useTranslation } from "react-i18next";
 import { speakText } from "../services/chat";
 
 export function useTypewriter(text, active) {
-  const words = text.split(" ");
+  // Memoised: a new array on every render would re-run the interval effect
+  // (and restart the timer) for each tick of the typewriter.
+  const words = useMemo(() => text.split(" "), [text]);
   const [count, setCount] = useState(0);
 
   useEffect(() => {
